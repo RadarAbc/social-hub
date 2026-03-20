@@ -48,7 +48,7 @@ async function wpFetch(url, n = 12) {
 // Converte URL para base64 via proxy local do Vite
 async function urlToBase64(url) {
   try {
-    const r = await fetch(`/img-proxy?url=${encodeURIComponent(url)}`);
+    const r = await fetch(`/api/img-proxy?url=${encodeURIComponent(url)}`);
     if (!r.ok) throw new Error("proxy failed");
     const blob = await r.blob();
     return await new Promise((res, rej) => {
