@@ -484,10 +484,11 @@ export default function SocialHub() {
     setLoading(false);
   }, [portal.url]);
 
-  const generate = async (post) => {
+  const generate = async (post, overrideFmt) => {
+    const useFmt = overrideFmt || fmt;
     setGenning(true); setSel(post);
     try {
-      const i = await makeArt(post, portal, fmt, mask);
+      const i = await makeArt(post, portal, useFmt, mask);
       setImg(i);
       setCaption(`📰 ${post.title}\n\n${post.excerpt}\n\n${portal.cta}\n🔗 ${post.link}\n\n${post.cats.map(c=>`#${c.replace(/\s/g,"")}`).join(" ")}`);
       setTab("art");
@@ -752,7 +753,7 @@ export default function SocialHub() {
               <span style={{fontSize:11,fontWeight:700,color:"var(--t3)"}}>FORMATO</span>
               {Object.entries(FORMATS).map(([k,v]) => (
                 <button key={k} className={`btn ${fmt===k?"btn-primary":"btn-ghost"}`}
-                  style={{padding:"6px 14px",fontSize:12}} onClick={() => setFmt(k)}>
+                  style={{padding:"6px 14px",fontSize:12}} onClick={() => { setFmt(k); setImg(null); }}>
                   {v.label} <span style={{opacity:0.65,fontSize:11}}>{v.tag}</span>
                 </button>
               ))}
@@ -904,7 +905,7 @@ export default function SocialHub() {
                   <div className="flex" style={{marginTop:10,gap:6}}>
                     {Object.entries(FORMATS).map(([k,v]) => (
                       <button key={k} className={`btn ${fmt===k?"btn-primary":"btn-ghost"}`}
-                        style={{padding:"6px 14px",fontSize:12}} onClick={() => { setFmt(k); if(sel) generate(sel); }}>
+                        style={{padding:"6px 14px",fontSize:12}} onClick={() => { setFmt(k); if(sel) generate(sel, k); }}>
                         {v.label}
                       </button>
                     ))}
