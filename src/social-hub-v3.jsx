@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { supabase } from "./supabase";
+import DesignEditor from "./DesignEditor";
 
 /* ═══════════════════════════════════════════════════════════════
    SocialHub v3 — WordPress + Vídeos → Redes Sociais
@@ -86,6 +87,13 @@ function rrect(ctx, x, y, w, h, r) {
   ctx.beginPath(); ctx.moveTo(x+r,y); ctx.lineTo(x+w-r,y); ctx.quadraticCurveTo(x+w,y,x+w,y+r);
   ctx.lineTo(x+w,y+h-r); ctx.quadraticCurveTo(x+w,y+h,x+w-r,y+h); ctx.lineTo(x+r,y+h);
   ctx.quadraticCurveTo(x,y+h,x,y+h-r); ctx.lineTo(x,y+r); ctx.quadraticCurveTo(x,y,x+r,y); ctx.closePath();
+}
+
+async function loadDesignElements(portalId, fmt) {
+  try {
+    const { data } = await supabase.from("portal_designs").select("elements").eq("portal_id", portalId).eq("format", fmt).single();
+    return data?.elements || null;
+  } catch { return null; }
 }
 
 async function makeArt(post, portal, fmt, mask) {
@@ -354,6 +362,7 @@ export default function SocialHub() {
   const [copied, setCopied] = useState(false);
   const [saving, setSaving] = useState(false);
   const [showAdmin, setShowAdmin] = useState(false);
+  const [showDesignEditor, setShowDesignEditor] = useState(false);
   const maskR = useRef(null), logoR = useRef(null);
 
   // ── Auth ───────────────────────────────────────────────────
@@ -662,6 +671,7 @@ export default function SocialHub() {
       `}</style>
 
       {showAdmin && profile?.role === "admin" && <AdminPage user={session.user} onClose={() => setShowAdmin(false)} />}
+      {showDesignEditor && <DesignEditor portal={portal} onClose={() => setShowDesignEditor(false)} />}
 
       {/* HEADER */}
       <header className="sh-hdr">
@@ -958,6 +968,9 @@ export default function SocialHub() {
               <div className="flex" style={{gap:8}}>
                 {saving && <span className="save-indicator">{ico.save} Salvando…</span>}
                 {!saving && <span className="save-indicator" style={{color:"#039855"}}>{ico.check} Salvo</span>}
+                <button className="btn btn-ghost" onClick={() => setShowDesignEditor(true)} style={{display:"flex",alignItems:"center",gap:6}}>
+                  🎨 Modificar Arte
+                </button>
                 {portals.length > 1 && (
                   <button className="btn btn-danger" onClick={deletePortal}>
                     {ico.trash} Excluir
