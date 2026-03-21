@@ -1,19 +1,20 @@
 import { useState, useEffect, useRef, useCallback } from "react";
- 
+import { supabase } from "./supabase";
+
 /* ═══════════════════════════════════════════════════════════════
    SocialHub v3 — WordPress + Vídeos → Redes Sociais
-   Ultra-clean · Editorial · Mobile-first · Multi-portal
+   Auth + Supabase + Multi-portal
    ═══════════════════════════════════════════════════════════════ */
- 
+
 const FORMATS = {
   feed:    { w: 1080, h: 1350, label: "Feed",    tag: "1080×1350" },
   stories: { w: 1080, h: 1920, label: "Stories", tag: "1080×1920" },
 };
- 
+
 const COLORS = ["#FF6B35","#2EC4B6","#5B5EA6","#E84855","#3185FC","#43AA8B","#F72585","#4361EE"];
- 
-const newPortal = (i) => ({
-  id: Date.now() + "_" + i,
+
+const newPortalObj = (userId, i = 0) => ({
+  owner_id: userId,
   name: `Portal ${i + 1}`,
   url: "",
   color: COLORS[i % COLORS.length],
@@ -22,14 +23,15 @@ const newPortal = (i) => ({
   instagram: "",
   facebook: "",
   tiktok: "",
-  webhookPublish: "",
-  webhookN8n: "",
-  sheetsId: "",
+  webhook_publish: "",
+  webhook_n8n: "",
+  sheets_id: "",
+  position: i,
 });
- 
+
 const d = (h) => { const t = document.createElement("textarea"); t.innerHTML = h; return t.value; };
 const st = (h) => h.replace(/<[^>]*>/g, "");
- 
+
 async function wpFetch(url, n = 12) {
   const base = url.replace(/\/+$/, "");
   const r = await fetch(`${base}/wp-json/wp/v2/posts?per_page=${n}&_embed&orderby=date&order=desc`);
@@ -44,8 +46,7 @@ async function wpFetch(url, n = 12) {
     cats: (p._embedded?.["wp:term"]?.[0] || []).map(c => c.name),
   }));
 }
- 
-// Converte URL para base64 via proxy local do Vite
+
 async function urlToBase64(url) {
   try {
     const r = await fetch(`/api/img-proxy?url=${encodeURIComponent(url)}`);
@@ -59,7 +60,7 @@ async function urlToBase64(url) {
     });
   } catch { return null; }
 }
- 
+
 function loadImg(s) {
   return new Promise((res, rej) => {
     const i = new Image();
@@ -68,7 +69,7 @@ function loadImg(s) {
     i.src = s;
   });
 }
- 
+
 function wrapLines(ctx, txt, mw, ml) {
   const words = txt.split(" "), lines = []; let cur = "";
   for (const w of words) {
@@ -80,18 +81,18 @@ function wrapLines(ctx, txt, mw, ml) {
   if (lines.length === ml && lines[ml-1]?.length > 3) lines[ml-1] = lines[ml-1].slice(0,-3) + "…";
   return lines;
 }
- 
+
 function rrect(ctx, x, y, w, h, r) {
   ctx.beginPath(); ctx.moveTo(x+r,y); ctx.lineTo(x+w-r,y); ctx.quadraticCurveTo(x+w,y,x+w,y+r);
   ctx.lineTo(x+w,y+h-r); ctx.quadraticCurveTo(x+w,y+h,x+w-r,y+h); ctx.lineTo(x+r,y+h);
   ctx.quadraticCurveTo(x,y+h,x,y+h-r); ctx.lineTo(x,y+r); ctx.quadraticCurveTo(x,y,x+r,y); ctx.closePath();
 }
- 
+
 async function makeArt(post, portal, fmt, mask) {
   const { w, h } = FORMATS[fmt];
   const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
   const ctx = cv.getContext("2d");
- 
+
   if (post.img) {
     try {
       const b64 = await urlToBase64(post.img);
@@ -108,20 +109,20 @@ async function makeArt(post, portal, fmt, mask) {
     g.addColorStop(0, portal.color); g.addColorStop(1,"#111");
     ctx.fillStyle = g; ctx.fillRect(0,0,w,h);
   }
- 
+
   const ov = ctx.createLinearGradient(0,h*0.15,0,h);
   ov.addColorStop(0,"rgba(0,0,0,0)"); ov.addColorStop(0.4,"rgba(0,0,0,0.35)"); ov.addColorStop(1,"rgba(0,0,0,0.82)");
   ctx.fillStyle=ov; ctx.fillRect(0,0,w,h);
   const tg = ctx.createLinearGradient(0,0,0,h*0.18);
   tg.addColorStop(0,"rgba(0,0,0,0.5)"); tg.addColorStop(1,"rgba(0,0,0,0)");
   ctx.fillStyle=tg; ctx.fillRect(0,0,w,h*0.18);
- 
+
   if (mask) { try { const m = await loadImg(mask); ctx.drawImage(m,0,0,w,h); } catch {} }
- 
+
   const pad = 72; let yy = h - 390;
- 
+
   ctx.fillStyle = portal.color; ctx.fillRect(pad, yy-14, 50, 4); ctx.fillRect(pad+58, yy-14, 16, 4);
- 
+
   if (post.cats?.length) {
     const cat = post.cats[0].toUpperCase();
     ctx.font = "700 16px 'Outfit', sans-serif";
@@ -129,32 +130,33 @@ async function makeArt(post, portal, fmt, mask) {
     ctx.fillStyle = portal.color; rrect(ctx, pad, 50, cw+26, 32, 7); ctx.fill();
     ctx.fillStyle = "#FFF"; ctx.textBaseline = "middle"; ctx.fillText(cat, pad+13, 66);
   }
- 
+
   ctx.fillStyle = "#FFF"; ctx.font = "800 48px 'Outfit', sans-serif"; ctx.textBaseline = "top";
   wrapLines(ctx, post.title, w-pad*2, 4).forEach((l,i) => ctx.fillText(l, pad, yy + i*58));
   yy += wrapLines(ctx, post.title, w-pad*2, 4).length * 58 + 16;
- 
+
   if (post.excerpt) {
     ctx.fillStyle = "rgba(255,255,255,0.82)"; ctx.font = "400 19px 'Outfit', sans-serif";
     wrapLines(ctx, post.excerpt, w-pad*2, 3).forEach((l,i) => ctx.fillText(l, pad, yy + i*27));
     yy += wrapLines(ctx, post.excerpt, w-pad*2, 3).length * 27 + 22;
   }
- 
+
   const cta = portal.cta || "Leia mais →";
   ctx.font = "700 20px 'Outfit', sans-serif";
   const ctw = ctx.measureText(cta).width+44;
   ctx.fillStyle = portal.color; rrect(ctx, pad, yy, ctw, 48, 24); ctx.fill();
   ctx.fillStyle = "#FFF"; ctx.textBaseline = "middle"; ctx.fillText(cta, pad+22, yy+24);
- 
+
   if (portal.logo) { try { const lg = await loadImg(portal.logo); const lh=44,lw=(lg.width/lg.height)*lh; ctx.drawImage(lg,w-pad-lw,46,lw,lh); } catch {} }
- 
+
   return cv.toDataURL("image/png");
 }
- 
+
+// ── Icons ─────────────────────────────────────────────────────
 const Ic = ({children, size=18}) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{children}</svg>
 );
- 
+
 const ico = {
   news:     <Ic><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10A15.3 15.3 0 0112 2z"/></Ic>,
   video:    <Ic><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></Ic>,
@@ -175,12 +177,160 @@ const ico = {
   layout:   <Ic><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></Ic>,
   play:     <Ic><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></Ic>,
   star:     <Ic><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></Ic>,
+  logout:   <Ic><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></Ic>,
+  user:     <Ic><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/></Ic>,
+  users:    <Ic><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/></Ic>,
+  save:     <Ic><path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></Ic>,
 };
- 
+
+// ── Login Page ─────────────────────────────────────────────────
+function LoginPage({ onLogin }) {
+  const [email, setEmail] = useState("");
+  const [pass, setPass] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [err, setErr] = useState(null);
+
+  const login = async () => {
+    setLoading(true); setErr(null);
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password: pass });
+    if (error) { setErr("Email ou senha incorretos"); setLoading(false); return; }
+    onLogin(data.session);
+    setLoading(false);
+  };
+
+  return (
+    <div style={{minHeight:"100vh",background:"#FAFBFC",display:"flex",alignItems:"center",justifyContent:"center",fontFamily:"'Outfit',-apple-system,sans-serif"}}>
+      <style>{`@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700;800;900&display=swap');`}</style>
+      <div style={{background:"#fff",border:"1px solid #EAECF0",borderRadius:20,padding:"48px 40px",width:"100%",maxWidth:400,boxShadow:"0 12px 40px rgba(16,24,40,0.10)"}}>
+        <div style={{textAlign:"center",marginBottom:32}}>
+          <div style={{fontSize:36,marginBottom:8}}>⚡</div>
+          <div style={{fontSize:26,fontWeight:900,letterSpacing:"-0.6px"}}>Social<span style={{color:"#FF6B35"}}>Hub</span></div>
+          <div style={{fontSize:14,color:"#475467",marginTop:4}}>Entre com sua conta para continuar</div>
+        </div>
+        {err && <div style={{background:"#FEF3F2",border:"1px solid #FECDCA",borderRadius:10,padding:"10px 14px",color:"#D92D20",fontSize:13,fontWeight:500,marginBottom:16}}>{err}</div>}
+        <div style={{marginBottom:14}}>
+          <label style={{display:"block",fontSize:11,fontWeight:700,color:"#98A2B3",textTransform:"uppercase",letterSpacing:"0.5px",marginBottom:6}}>Email</label>
+          <input value={email} onChange={e=>setEmail(e.target.value)} onKeyDown={e=>e.key==="Enter"&&login()}
+            style={{width:"100%",padding:"10px 14px",border:"1px solid #EAECF0",borderRadius:10,font:"400 14px 'Outfit',sans-serif",outline:"none",boxSizing:"border-box"}}
+            placeholder="seu@email.com" type="email" />
+        </div>
+        <div style={{marginBottom:24}}>
+          <label style={{display:"block",fontSize:11,fontWeight:700,color:"#98A2B3",textTransform:"uppercase",letterSpacing:"0.5px",marginBottom:6}}>Senha</label>
+          <input value={pass} onChange={e=>setPass(e.target.value)} onKeyDown={e=>e.key==="Enter"&&login()}
+            style={{width:"100%",padding:"10px 14px",border:"1px solid #EAECF0",borderRadius:10,font:"400 14px 'Outfit',sans-serif",outline:"none",boxSizing:"border-box"}}
+            placeholder="••••••••" type="password" />
+        </div>
+        <button onClick={login} disabled={loading}
+          style={{width:"100%",padding:"12px",background:"#FF6B35",color:"#fff",border:"none",borderRadius:10,font:"700 15px 'Outfit',sans-serif",cursor:"pointer",opacity:loading?0.7:1}}>
+          {loading ? "Entrando…" : "Entrar"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ── Admin Page ─────────────────────────────────────────────────
+function AdminPage({ user, onClose }) {
+  const [users, setUsers] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [newEmail, setNewEmail] = useState("");
+  const [newPass, setNewPass] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [err, setErr] = useState(null);
+  const [ok, setOk] = useState(null);
+
+  useEffect(() => {
+    loadUsers();
+  }, []);
+
+  const loadUsers = async () => {
+    setLoading(true);
+    const { data } = await supabase.from("profiles").select("*").order("created_at");
+    setUsers(data || []);
+    setLoading(false);
+  };
+
+  const createUser = async () => {
+    if (!newEmail || !newPass) { setErr("Preencha email e senha"); return; }
+    setCreating(true); setErr(null);
+    const { error } = await supabase.auth.admin.createUser({
+      email: newEmail,
+      password: newPass,
+      email_confirm: true,
+    });
+    if (error) {
+      // Fallback: sign up normal
+      const { error: e2 } = await supabase.auth.signUp({ email: newEmail, password: newPass });
+      if (e2) { setErr(e2.message); setCreating(false); return; }
+    }
+    setOk(`Usuário ${newEmail} criado!`);
+    setNewEmail(""); setNewPass("");
+    setTimeout(() => setOk(null), 3000);
+    loadUsers();
+    setCreating(false);
+  };
+
+  return (
+    <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.4)",zIndex:100,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}>
+      <div style={{background:"#fff",borderRadius:20,padding:28,width:"100%",maxWidth:520,maxHeight:"85vh",overflowY:"auto",boxShadow:"0 12px 40px rgba(0,0,0,0.2)"}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20}}>
+          <h2 style={{margin:0,fontSize:18,fontWeight:800,display:"flex",alignItems:"center",gap:8}}>{ico.users} Usuários</h2>
+          <button onClick={onClose} style={{background:"none",border:"none",cursor:"pointer",color:"#98A2B3"}}>{ico.x}</button>
+        </div>
+
+        {/* Criar usuário */}
+        <div style={{background:"#FAFBFC",borderRadius:12,padding:16,marginBottom:20,border:"1px solid #EAECF0"}}>
+          <h3 style={{margin:"0 0 12px",fontSize:13,fontWeight:700,color:"#475467"}}>Criar novo usuário</h3>
+          {err && <div style={{background:"#FEF3F2",border:"1px solid #FECDCA",borderRadius:8,padding:"8px 12px",color:"#D92D20",fontSize:12,marginBottom:10}}>{err}</div>}
+          {ok && <div style={{background:"#ECFDF3",border:"1px solid #ABEFC6",borderRadius:8,padding:"8px 12px",color:"#039855",fontSize:12,marginBottom:10}}>{ok}</div>}
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:10}}>
+            <div>
+              <label style={{display:"block",fontSize:11,fontWeight:700,color:"#98A2B3",textTransform:"uppercase",letterSpacing:"0.5px",marginBottom:4}}>Email</label>
+              <input value={newEmail} onChange={e=>setNewEmail(e.target.value)}
+                style={{width:"100%",padding:"8px 12px",border:"1px solid #EAECF0",borderRadius:8,font:"400 13px 'Outfit',sans-serif",outline:"none",boxSizing:"border-box"}}
+                placeholder="email@exemplo.com" />
+            </div>
+            <div>
+              <label style={{display:"block",fontSize:11,fontWeight:700,color:"#98A2B3",textTransform:"uppercase",letterSpacing:"0.5px",marginBottom:4}}>Senha</label>
+              <input value={newPass} onChange={e=>setNewPass(e.target.value)} type="password"
+                style={{width:"100%",padding:"8px 12px",border:"1px solid #EAECF0",borderRadius:8,font:"400 13px 'Outfit',sans-serif",outline:"none",boxSizing:"border-box"}}
+                placeholder="••••••••" />
+            </div>
+          </div>
+          <button onClick={createUser} disabled={creating}
+            style={{background:"#FF6B35",color:"#fff",border:"none",borderRadius:8,padding:"8px 16px",font:"700 13px 'Outfit',sans-serif",cursor:"pointer",display:"flex",alignItems:"center",gap:6}}>
+            {ico.plus} {creating ? "Criando…" : "Criar usuário"}
+          </button>
+        </div>
+
+        {/* Lista de usuários */}
+        <h3 style={{margin:"0 0 10px",fontSize:13,fontWeight:700,color:"#475467"}}>Usuários cadastrados</h3>
+        {loading ? <div style={{textAlign:"center",padding:20,color:"#98A2B3"}}>Carregando…</div> : (
+          <div style={{display:"flex",flexDirection:"column",gap:8}}>
+            {users.map(u => (
+              <div key={u.id} style={{display:"flex",alignItems:"center",gap:12,padding:"10px 14px",border:"1px solid #EAECF0",borderRadius:10,background:"#FAFBFC"}}>
+                <div style={{width:36,height:36,borderRadius:10,background: u.role==="admin"?"#FFF0EB":"#EFF8FF",display:"flex",alignItems:"center",justifyContent:"center",color:u.role==="admin"?"#FF6B35":"#3185FC"}}>
+                  {ico.user}
+                </div>
+                <div style={{flex:1}}>
+                  <div style={{fontSize:13,fontWeight:600}}>{u.email}</div>
+                  <div style={{fontSize:11,color:"#98A2B3"}}>{u.role === "admin" ? "👑 Admin" : "👤 Membro"}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ── Main App ───────────────────────────────────────────────────
 export default function SocialHub() {
-  const [portals, setPortals] = useState(() => {
-    try { const v = localStorage.getItem("sh3"); return v ? JSON.parse(v) : [newPortal(0)]; } catch { return [newPortal(0)]; }
-  });
+  const [session, setSession] = useState(undefined); // undefined = carregando
+  const [profile, setProfile] = useState(null);
+  const [portals, setPortals] = useState([]);
+  const [portalsLoaded, setPortalsLoaded] = useState(false);
   const [pi, setPi] = useState(0);
   const [tab, setTab] = useState("news");
   const [posts, setPosts] = useState([]);
@@ -202,29 +352,129 @@ export default function SocialHub() {
   const [bLoad, setBLoad] = useState(false);
   const [drop, setDrop] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [showAdmin, setShowAdmin] = useState(false);
   const maskR = useRef(null), logoR = useRef(null);
- 
-  const portal = portals[pi] || portals[0];
-  const accent = portal.color;
- 
-  useEffect(() => { try { localStorage.setItem("sh3", JSON.stringify(portals)); } catch {} }, [portals]);
+
+  // ── Auth ───────────────────────────────────────────────────
   useEffect(() => {
-    if (!document.getElementById("sh3-fonts")) {
-      const l = document.createElement("link"); l.id = "sh3-fonts";
-      l.href = "https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800;900&display=swap";
-      l.rel = "stylesheet"; document.head.appendChild(l);
-    }
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setSession(session);
+    });
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_e, session) => {
+      setSession(session);
+    });
+    return () => subscription.unsubscribe();
   }, []);
- 
-  const up = (k,v) => setPortals(p => p.map((x,i) => i===pi ? {...x,[k]:v} : x));
- 
+
+  // ── Load profile + portals ─────────────────────────────────
+  useEffect(() => {
+    if (!session) { setPortals([]); setPortalsLoaded(false); return; }
+    loadProfile();
+    loadPortals();
+  }, [session]);
+
+  const loadProfile = async () => {
+    const { data } = await supabase.from("profiles").select("*").eq("id", session.user.id).single();
+    setProfile(data);
+  };
+
+  const loadPortals = async () => {
+    const { data, error } = await supabase.from("portals").select("*").order("position");
+    if (error) { console.error(error); setPortalsLoaded(true); return; }
+    if (data && data.length > 0) {
+      setPortals(data.map(p => ({
+        ...p,
+        webhookPublish: p.webhook_publish,
+        webhookN8n: p.webhook_n8n,
+        sheetsId: p.sheets_id,
+      })));
+    } else {
+      // Cria portal inicial
+      const np = newPortalObj(session.user.id, 0);
+      const { data: created } = await supabase.from("portals").insert(np).select().single();
+      if (created) setPortals([{ ...created, webhookPublish: "", webhookN8n: "", sheetsId: "" }]);
+    }
+    setPortalsLoaded(true);
+  };
+
+  const savePortal = async (portalData) => {
+    setSaving(true);
+    const payload = {
+      name: portalData.name,
+      url: portalData.url,
+      color: portalData.color,
+      logo: portalData.logo,
+      cta: portalData.cta,
+      instagram: portalData.instagram,
+      facebook: portalData.facebook,
+      tiktok: portalData.tiktok,
+      webhook_publish: portalData.webhookPublish || portalData.webhook_publish || "",
+      webhook_n8n: portalData.webhookN8n || portalData.webhook_n8n || "",
+      sheets_id: portalData.sheetsId || portalData.sheets_id || "",
+    };
+    if (portalData.id) {
+      await supabase.from("portals").update(payload).eq("id", portalData.id);
+    } else {
+      const { data } = await supabase.from("portals").insert({ ...payload, owner_id: session.user.id, position: portals.length }).select().single();
+      if (data) {
+        setPortals(prev => prev.map((p, i) => i === pi ? { ...data, webhookPublish: data.webhook_publish, webhookN8n: data.webhook_n8n, sheetsId: data.sheets_id } : p));
+        setSaving(false);
+        return;
+      }
+    }
+    setSaving(false);
+  };
+
+  const portal = portals[pi] || portals[0] || {};
+  const accent = portal?.color || "#FF6B35";
+
+  // ── Update portal locally + save ──────────────────────────
+  const up = (k, v) => {
+    setPortals(p => p.map((x, i) => i === pi ? { ...x, [k]: v } : x));
+  };
+
+  // Debounced save
+  const saveTimer = useRef(null);
+  const upAndSave = (k, v) => {
+    const updated = { ...portal, [k]: v };
+    setPortals(p => p.map((x, i) => i === pi ? updated : x));
+    clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => savePortal(updated), 1000);
+  };
+
+  const addPortal = async () => {
+    const np = newPortalObj(session.user.id, portals.length);
+    const { data } = await supabase.from("portals").insert(np).select().single();
+    if (data) {
+      setPortals(p => [...p, { ...data, webhookPublish: "", webhookN8n: "", sheetsId: "" }]);
+      setPi(portals.length);
+      setDrop(false);
+      setTab("cfg");
+    }
+  };
+
+  const deletePortal = async () => {
+    if (portals.length <= 1) return;
+    await supabase.from("portals").delete().eq("id", portal.id);
+    setPortals(p => p.filter((_, j) => j !== pi));
+    if (pi > 0) setPi(pi - 1);
+  };
+
+  const logout = async () => {
+    await supabase.auth.signOut();
+    setSession(null);
+    setPortals([]);
+    setProfile(null);
+  };
+
   const fetchPosts = useCallback(async () => {
     if (!portal.url) { setErr("Adicione a URL do WordPress nas Configurações"); return; }
     setLoading(true); setErr(null);
     try { setPosts(await wpFetch(portal.url)); } catch(e) { setErr(e.message); }
     setLoading(false);
   }, [portal.url]);
- 
+
   const generate = async (post) => {
     setGenning(true); setSel(post);
     try {
@@ -235,7 +485,7 @@ export default function SocialHub() {
     } catch(e) { setErr(e.message); }
     setGenning(false);
   };
- 
+
   const batchGen = async () => {
     setBLoad(true); const r = [];
     for (const id of bSel) {
@@ -244,25 +494,27 @@ export default function SocialHub() {
     }
     setBRes(r); setBLoad(false);
   };
- 
+
   const dl = (url,name) => { const a=document.createElement("a"); a.href=url; a.download=name||"post.png"; a.click(); };
- 
+
   const publish = async () => {
-    if (!portal.webhookPublish) { setErr("Configure o webhook de publicação"); return; }
+    const wh = portal.webhookPublish || portal.webhook_publish;
+    if (!wh) { setErr("Configure o webhook de publicação"); return; }
     setPubSt("sending");
     try {
-      const r = await fetch(portal.webhookPublish, { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ portal:portal.name, image:img, caption, format:fmt, post:sel, ts: new Date().toISOString() }) });
+      const r = await fetch(wh, { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ portal:portal.name, image:img, caption, format:fmt, post:sel, ts: new Date().toISOString() }) });
       setPubSt(r.ok?"ok":"err");
     } catch { setPubSt("err"); }
     setTimeout(()=>setPubSt(null),3500);
   };
- 
+
   const sendVideo = async () => {
+    const wh = portal.webhookN8n || portal.webhook_n8n;
     if (!vidUrl) { setErr("Cole a URL do vídeo"); return; }
-    if (!portal.webhookN8n) { setErr("Configure o webhook n8n nas Configurações"); return; }
+    if (!wh) { setErr("Configure o webhook n8n nas Configurações"); return; }
     setVidLoad(true); setErr(null);
     try {
-      const r = await fetch(portal.webhookN8n, { method:"POST", headers:{"Content-Type":"application/json"},
+      const r = await fetch(wh, { method:"POST", headers:{"Content-Type":"application/json"},
         body: JSON.stringify({ body:{ payload:{ _data:{ to:"trigger", body: vidUrl }, from:"dashboard" } } }) });
       if (!r.ok) throw new Error("Erro no envio");
       setVidHist(p => [{ url:vidUrl, ts:new Date().toLocaleString("pt-BR"), type: vidUrl.includes("tiktok")?"TikTok":"Instagram" }, ...p]);
@@ -270,9 +522,9 @@ export default function SocialHub() {
     } catch(e) { setErr(e.message); }
     setVidLoad(false);
   };
- 
+
   const copyCaption = () => { navigator.clipboard?.writeText(caption); setCopied(true); setTimeout(()=>setCopied(false),2000); };
- 
+
   const tabs = [
     { id:"news",  icon:ico.news,  label:"Notícias" },
     { id:"video", icon:ico.video, label:"Vídeos" },
@@ -280,7 +532,35 @@ export default function SocialHub() {
     { id:"pub",   icon:ico.send,  label:"Publicar" },
     { id:"cfg",   icon:ico.gear,  label:"Config" },
   ];
- 
+
+  // ── Loading state ──────────────────────────────────────────
+  if (session === undefined) {
+    return (
+      <div style={{minHeight:"100vh",display:"flex",alignItems:"center",justifyContent:"center",fontFamily:"'Outfit',sans-serif",background:"#FAFBFC"}}>
+        <div style={{textAlign:"center"}}>
+          <div style={{fontSize:36,marginBottom:12}}>⚡</div>
+          <div style={{color:"#98A2B3",fontSize:14}}>Carregando…</div>
+        </div>
+      </div>
+    );
+  }
+
+  // ── Login ──────────────────────────────────────────────────
+  if (!session) return <LoginPage onLogin={setSession} />;
+
+  // ── Portals loading ────────────────────────────────────────
+  if (!portalsLoaded) {
+    return (
+      <div style={{minHeight:"100vh",display:"flex",alignItems:"center",justifyContent:"center",fontFamily:"'Outfit',sans-serif",background:"#FAFBFC"}}>
+        <div style={{textAlign:"center"}}>
+          <div style={{fontSize:36,marginBottom:12}}>⚡</div>
+          <div style={{color:"#98A2B3",fontSize:14}}>Carregando portais…</div>
+        </div>
+      </div>
+    );
+  }
+
+  // ── App ────────────────────────────────────────────────────
   return (
     <div className="sh-app">
       <style>{`
@@ -298,99 +578,32 @@ export default function SocialHub() {
           --shadow2: 0 4px 16px rgba(16,24,40,0.08);
           --shadow3: 0 12px 40px rgba(16,24,40,0.12);
         }
+        @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800;900&display=swap');
         * { box-sizing: border-box; margin: 0; }
-        .sh-app {
-          font-family: 'Outfit', -apple-system, sans-serif;
-          background: var(--bg);
-          color: var(--t1);
-          min-height: 100vh;
-          padding-bottom: 90px;
-        }
-        .sh-hdr {
-          background: var(--card);
-          border-bottom: 1px solid var(--border);
-          padding: 14px 20px;
-          position: sticky; top: 0; z-index: 50;
-        }
-        .sh-hdr-in {
-          max-width: 1120px; margin: 0 auto;
-          display: flex; align-items: center; justify-content: space-between; gap: 12px;
-        }
-        .sh-logo {
-          font-size: 20px; font-weight: 900; letter-spacing: -0.6px;
-          display: flex; align-items: center; gap: 8px;
-        }
+        .sh-app { font-family: 'Outfit',-apple-system,sans-serif; background: var(--bg); color: var(--t1); min-height: 100vh; padding-bottom: 90px; }
+        .sh-hdr { background: var(--card); border-bottom: 1px solid var(--border); padding: 14px 20px; position: sticky; top: 0; z-index: 50; }
+        .sh-hdr-in { max-width: 1120px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+        .sh-logo { font-size: 20px; font-weight: 900; letter-spacing: -0.6px; display: flex; align-items: center; gap: 8px; }
         .sh-logo em { font-style: normal; color: var(--accent); }
         .sh-pdrop { position: relative; }
-        .sh-pdrop-btn {
-          display: flex; align-items: center; gap: 8px;
-          padding: 8px 14px; border-radius: 10px;
-          border: 1px solid var(--border); background: var(--card);
-          font: 600 14px 'Outfit', sans-serif; color: var(--t1);
-          cursor: pointer; transition: all .15s;
-        }
+        .sh-pdrop-btn { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--card); font: 600 14px 'Outfit',sans-serif; color: var(--t1); cursor: pointer; transition: all .15s; }
         .sh-pdrop-btn:hover { border-color: var(--border2); box-shadow: var(--shadow); }
-        .sh-pdrop-list {
-          position: absolute; top: calc(100% + 6px); right: 0;
-          background: var(--card); border: 1px solid var(--border);
-          border-radius: 14px; padding: 6px; min-width: 240px;
-          box-shadow: var(--shadow3); z-index: 60;
-          animation: fadeIn .15s ease;
-        }
-        .sh-pdrop-item {
-          display: flex; align-items: center; gap: 10px; width: 100%;
-          padding: 10px 14px; border: none; background: transparent;
-          border-radius: 8px; cursor: pointer; font: 500 14px 'Outfit', sans-serif;
-          color: var(--t1); transition: background .1s;
-        }
+        .sh-pdrop-list { position: absolute; top: calc(100% + 6px); right: 0; background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 6px; min-width: 240px; box-shadow: var(--shadow3); z-index: 60; animation: fadeIn .15s ease; }
+        .sh-pdrop-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 14px; border: none; background: transparent; border-radius: 8px; cursor: pointer; font: 500 14px 'Outfit',sans-serif; color: var(--t1); transition: background .1s; }
         .sh-pdrop-item:hover { background: var(--bg); }
         .sh-pdrop-item.active { background: color-mix(in srgb, var(--accent) 8%, white); font-weight: 700; }
         .sh-body { max-width: 1120px; margin: 0 auto; padding: 20px 16px; }
-        .sh-nav {
-          display: flex; gap: 4px;
-          background: var(--card); border-radius: 14px; padding: 4px;
-          border: 1px solid var(--border); margin-bottom: 24px;
-          overflow-x: auto; box-shadow: var(--shadow);
-        }
-        .sh-nav button {
-          flex: 1 0 0; min-width: 0;
-          padding: 10px 8px; border-radius: 10px;
-          border: none; cursor: pointer;
-          font: 600 13px 'Outfit', sans-serif;
-          display: flex; align-items: center; justify-content: center; gap: 6px;
-          transition: all .15s; white-space: nowrap; color: var(--t3);
-          background: transparent;
-        }
-        .sh-nav button.on {
-          background: var(--accent); color: #fff;
-          box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 30%, transparent);
-        }
-        .card {
-          background: var(--card); border: 1px solid var(--border);
-          border-radius: var(--r); padding: 20px;
-          box-shadow: var(--shadow); transition: box-shadow .15s;
-        }
+        .sh-nav { display: flex; gap: 4px; background: var(--card); border-radius: 14px; padding: 4px; border: 1px solid var(--border); margin-bottom: 24px; overflow-x: auto; box-shadow: var(--shadow); }
+        .sh-nav button { flex: 1 0 0; min-width: 0; padding: 10px 8px; border-radius: 10px; border: none; cursor: pointer; font: 600 13px 'Outfit',sans-serif; display: flex; align-items: center; justify-content: center; gap: 6px; transition: all .15s; white-space: nowrap; color: var(--t3); background: transparent; }
+        .sh-nav button.on { background: var(--accent); color: #fff; box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 30%, transparent); }
+        .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--r); padding: 20px; box-shadow: var(--shadow); transition: box-shadow .15s; }
         .card-sm { padding: 16px; border-radius: 12px; }
         .card:hover { box-shadow: var(--shadow2); }
-        .inp {
-          width: 100%; padding: 10px 14px;
-          border: 1px solid var(--border); border-radius: 10px;
-          font: 400 14px 'Outfit', sans-serif; color: var(--t1);
-          background: #fff; outline: none; transition: all .15s;
-        }
+        .inp { width: 100%; padding: 10px 14px; border: 1px solid var(--border); border-radius: 10px; font: 400 14px 'Outfit',sans-serif; color: var(--t1); background: #fff; outline: none; transition: all .15s; }
         .inp:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent); }
         .ta { resize: vertical; min-height: 100px; }
-        .lbl {
-          display: block; font-size: 11px; font-weight: 700;
-          color: var(--t3); text-transform: uppercase;
-          letter-spacing: 0.5px; margin-bottom: 6px;
-        }
-        .btn {
-          display: inline-flex; align-items: center; gap: 7px;
-          padding: 9px 18px; border-radius: 10px; border: none;
-          font: 700 13px 'Outfit', sans-serif; cursor: pointer;
-          transition: all .15s; white-space: nowrap;
-        }
+        .lbl { display: block; font-size: 11px; font-weight: 700; color: var(--t3); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px; }
+        .btn { display: inline-flex; align-items: center; gap: 7px; padding: 9px 18px; border-radius: 10px; border: none; font: 700 13px 'Outfit',sans-serif; cursor: pointer; transition: all .15s; white-space: nowrap; }
         .btn:hover { transform: translateY(-1px); opacity: 0.92; }
         .btn:active { transform: translateY(0); }
         .btn-primary { background: var(--accent); color: #fff; }
@@ -398,12 +611,7 @@ export default function SocialHub() {
         .btn-ghost:hover { border-color: var(--border2); background: var(--bg); }
         .btn-danger { background: #FEF3F2; color: #D92D20; border: 1px solid #FECDCA; }
         .btn-success { background: #ECFDF3; color: #039855; border: 1px solid #ABEFC6; }
-        .badge {
-          display: inline-flex; padding: 3px 10px; border-radius: 6px;
-          font-size: 11px; font-weight: 700; letter-spacing: 0.2px;
-          background: color-mix(in srgb, var(--accent) 10%, white);
-          color: var(--accent);
-        }
+        .badge { display: inline-flex; padding: 3px 10px; border-radius: 6px; font-size: 11px; font-weight: 700; background: color-mix(in srgb, var(--accent) 10%, white); color: var(--accent); }
         .g2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
         .g3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px; }
         .g-art { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
@@ -412,81 +620,37 @@ export default function SocialHub() {
         .sec { margin-bottom: 24px; }
         .sec-t { font-size: 17px; font-weight: 800; display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
         .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
-        .post-card {
-          background: var(--card); border: 1.5px solid var(--border);
-          border-radius: var(--r); padding: 14px;
-          display: flex; gap: 14px; cursor: pointer;
-          transition: all .15s; box-shadow: var(--shadow);
-        }
+        .post-card { background: var(--card); border: 1.5px solid var(--border); border-radius: var(--r); padding: 14px; display: flex; gap: 14px; cursor: pointer; transition: all .15s; box-shadow: var(--shadow); }
         .post-card:hover { box-shadow: var(--shadow2); border-color: var(--border2); }
         .post-card.on { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 10%, transparent); }
-        .post-img {
-          width: 76px; height: 76px; border-radius: 10px;
-          object-fit: cover; flex-shrink: 0; background: var(--bg);
-        }
-        .post-placeholder {
-          width: 76px; height: 76px; border-radius: 10px;
-          background: var(--bg); display: flex; align-items: center;
-          justify-content: center; color: var(--t3); flex-shrink: 0;
-        }
+        .post-img { width: 76px; height: 76px; border-radius: 10px; object-fit: cover; flex-shrink: 0; background: var(--bg); }
+        .post-placeholder { width: 76px; height: 76px; border-radius: 10px; background: var(--bg); display: flex; align-items: center; justify-content: center; color: var(--t3); flex-shrink: 0; }
         .wf-steps { display: flex; gap: 6px; overflow-x: auto; padding: 4px 0; }
-        .wf-step {
-          flex: 0 0 auto; text-align: center; padding: 14px 16px;
-          background: var(--bg); border-radius: 12px; min-width: 88px;
-        }
+        .wf-step { flex: 0 0 auto; text-align: center; padding: 14px 16px; background: var(--bg); border-radius: 12px; min-width: 88px; }
         .wf-step-icon { font-size: 22px; margin-bottom: 4px; }
         .wf-step-name { font-size: 12px; font-weight: 700; color: var(--t1); }
         .wf-step-sub { font-size: 11px; color: var(--t3); }
         .wf-arrow { display: flex; align-items: center; color: var(--t3); font-size: 14px; }
-        .vid-item {
-          display: flex; align-items: center; gap: 12px;
-          padding: 14px 16px; background: var(--card);
-          border: 1px solid var(--border); border-radius: 12px;
-          box-shadow: var(--shadow);
-        }
-        .vid-dot {
-          width: 38px; height: 38px; border-radius: 10px;
-          display: flex; align-items: center; justify-content: center;
-          flex-shrink: 0;
-        }
-        .preview-wrap {
-          border-radius: 16px; overflow: hidden;
-          border: 1px solid var(--border); box-shadow: var(--shadow2);
-          background: var(--card);
-        }
+        .vid-item { display: flex; align-items: center; gap: 12px; padding: 14px 16px; background: var(--card); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); }
+        .vid-dot { width: 38px; height: 38px; border-radius: 10px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+        .preview-wrap { border-radius: 16px; overflow: hidden; border: 1px solid var(--border); box-shadow: var(--shadow2); background: var(--card); }
         .preview-wrap img { width: 100%; display: block; }
-        .toast {
-          margin-top: 10px; padding: 10px 16px; border-radius: 10px;
-          font-size: 13px; font-weight: 600; display: flex;
-          align-items: center; gap: 8px;
-        }
+        .toast { margin-top: 10px; padding: 10px 16px; border-radius: 10px; font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
         .toast-ok { background: #ECFDF3; color: #039855; }
         .toast-err { background: #FEF3F2; color: #D92D20; }
         .empty { text-align: center; padding: 52px 20px; color: var(--t3); }
         .empty-icon { font-size: 40px; margin-bottom: 10px; opacity: 0.35; display: flex; justify-content: center; }
         .empty-title { font-size: 15px; font-weight: 600; color: var(--t2); }
         .empty-sub { font-size: 13px; margin-top: 6px; }
-        .color-pick {
-          width: 28px; height: 28px; border-radius: 8px;
-          cursor: pointer; border: 2.5px solid transparent;
-          transition: all .1s;
-        }
+        .color-pick { width: 28px; height: 28px; border-radius: 8px; cursor: pointer; border: 2.5px solid transparent; transition: all .1s; }
         .color-pick.on { border-color: var(--t1); }
-        .tip {
-          background: color-mix(in srgb, var(--accent) 4%, white);
-          border: 1px solid color-mix(in srgb, var(--accent) 15%, white);
-        }
+        .tip { background: color-mix(in srgb, var(--accent) 4%, white); border: 1px solid color-mix(in srgb, var(--accent) 15%, white); }
+        .save-indicator { font-size: 11px; color: var(--t3); display: flex; align-items: center; gap: 4px; }
         @keyframes fadeIn { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: translateY(0); } }
         @keyframes spin { to { transform: rotate(360deg); } }
         .fade-in { animation: fadeIn .2s ease; }
         .backdrop { position: fixed; inset: 0; z-index: 49; }
-        .err-bar {
-          background: #FEF3F2; border: 1px solid #FECDCA;
-          border-radius: 12px; padding: 12px 16px; margin-bottom: 16px;
-          display: flex; align-items: center; gap: 10px;
-          color: #D92D20; font-size: 14px; font-weight: 500;
-          animation: fadeIn .2s ease;
-        }
+        .err-bar { background: #FEF3F2; border: 1px solid #FECDCA; border-radius: 12px; padding: 12px 16px; margin-bottom: 16px; display: flex; align-items: center; gap: 10px; color: #D92D20; font-size: 14px; font-weight: 500; animation: fadeIn .2s ease; }
         @media (max-width: 768px) {
           .g2, .g3, .g-art, .g-pub { grid-template-columns: 1fr !important; }
           .sh-nav button span { display: none; }
@@ -495,45 +659,52 @@ export default function SocialHub() {
           .post-card .btn { padding: 8px 12px; font-size: 12px; }
           .sh-body { padding: 16px 12px; }
         }
-        @media (max-width: 480px) {
-          .sh-hdr { padding: 12px 14px; }
-          .card { padding: 16px; }
-          .post-img, .post-placeholder { width: 60px; height: 60px; }
-        }
       `}</style>
- 
+
+      {showAdmin && profile?.role === "admin" && <AdminPage user={session.user} onClose={() => setShowAdmin(false)} />}
+
+      {/* HEADER */}
       <header className="sh-hdr">
         <div className="sh-hdr-in">
           <div className="sh-logo">
             <span style={{fontSize:24}}>⚡</span>
             <span>Social</span><em>Hub</em>
           </div>
-          <div className="sh-pdrop">
-            <button className="sh-pdrop-btn" onClick={() => setDrop(!drop)}>
-              <span className="dot" style={{background:accent}} />
-              {portal.name}
-              {ico.chev}
-            </button>
-            {drop && <>
-              <div className="backdrop" onClick={() => setDrop(false)} />
-              <div className="sh-pdrop-list fade-in">
-                {portals.map((p,i) => (
-                  <button key={p.id} className={`sh-pdrop-item ${i===pi?"active":""}`}
-                    onClick={() => { setPi(i); setDrop(false); setPosts([]); setSel(null); setImg(null); }}>
-                    <span className="dot" style={{background:p.color}} /> {p.name}
+          <div className="flex" style={{gap:8}}>
+            {profile?.role === "admin" && (
+              <button className="btn btn-ghost" style={{padding:"7px 12px"}} onClick={() => setShowAdmin(true)}>
+                {ico.users}
+              </button>
+            )}
+            <div className="sh-pdrop">
+              <button className="sh-pdrop-btn" onClick={() => setDrop(!drop)}>
+                <span className="dot" style={{background:accent}} />
+                {portal.name || "Portal"}
+                {ico.chev}
+              </button>
+              {drop && <>
+                <div className="backdrop" onClick={() => setDrop(false)} />
+                <div className="sh-pdrop-list fade-in">
+                  {portals.map((p,i) => (
+                    <button key={p.id || i} className={`sh-pdrop-item ${i===pi?"active":""}`}
+                      onClick={() => { setPi(i); setDrop(false); setPosts([]); setSel(null); setImg(null); }}>
+                      <span className="dot" style={{background:p.color}} /> {p.name}
+                    </button>
+                  ))}
+                  <hr style={{border:"none",borderTop:"1px solid var(--border)",margin:"4px 0"}} />
+                  <button className="sh-pdrop-item" style={{color:accent, fontWeight:700}} onClick={addPortal}>
+                    {ico.plus} Adicionar portal
                   </button>
-                ))}
-                <hr style={{border:"none",borderTop:"1px solid var(--border)",margin:"4px 0"}} />
-                <button className="sh-pdrop-item" style={{color:accent, fontWeight:700}}
-                  onClick={() => { setPortals(p=>[...p, newPortal(p.length)]); setPi(portals.length); setDrop(false); setTab("cfg"); }}>
-                  {ico.plus} Adicionar portal
-                </button>
-              </div>
-            </>}
+                </div>
+              </>}
+            </div>
+            <button className="btn btn-ghost" style={{padding:"7px 12px"}} onClick={logout} title="Sair">
+              {ico.logout}
+            </button>
           </div>
         </div>
       </header>
- 
+
       <div className="sh-body">
         <nav className="sh-nav">
           {tabs.map(t => (
@@ -542,14 +713,14 @@ export default function SocialHub() {
             </button>
           ))}
         </nav>
- 
+
         {err && (
           <div className="err-bar">
             <span style={{flex:1}}>{err}</span>
             <button className="btn btn-ghost" style={{padding:"4px 8px"}} onClick={() => setErr(null)}>{ico.x}</button>
           </div>
         )}
- 
+
         {/* TAB: NOTÍCIAS */}
         {tab === "news" && (
           <div className="fade-in">
@@ -566,7 +737,7 @@ export default function SocialHub() {
                 </button>
               </div>
             </div>
- 
+
             <div className="flex" style={{gap:6,marginBottom:16}}>
               <span style={{fontSize:11,fontWeight:700,color:"var(--t3)"}}>FORMATO</span>
               {Object.entries(FORMATS).map(([k,v]) => (
@@ -576,7 +747,7 @@ export default function SocialHub() {
                 </button>
               ))}
             </div>
- 
+
             {!loading && posts.length === 0 && (
               <div className="card empty">
                 <div className="empty-icon">{ico.news}</div>
@@ -584,7 +755,7 @@ export default function SocialHub() {
                 <div className="empty-sub">Configure a URL em Config e clique em Buscar</div>
               </div>
             )}
- 
+
             <div style={{display:"flex",flexDirection:"column",gap:10}}>
               {posts.map(post => (
                 <div key={post.id} className={`post-card ${(sel?.id===post.id||bSel.has(post.id))?"on":""}`}
@@ -615,7 +786,7 @@ export default function SocialHub() {
                 </div>
               ))}
             </div>
- 
+
             {batch && bSel.size > 0 && (
               <div className="card" style={{position:"sticky",bottom:12,marginTop:14,display:"flex",alignItems:"center",justifyContent:"space-between",boxShadow:"var(--shadow3)"}}>
                 <span style={{fontWeight:700}}>{bSel.size} selecionados</span>
@@ -624,7 +795,7 @@ export default function SocialHub() {
                 </button>
               </div>
             )}
- 
+
             {bRes.length > 0 && (
               <div style={{marginTop:20}}>
                 <h3 className="sec-t">{ico.check} Batch</h3>
@@ -644,53 +815,39 @@ export default function SocialHub() {
             )}
           </div>
         )}
- 
+
         {/* TAB: VÍDEOS */}
         {tab === "video" && (
           <div className="fade-in">
             <h2 className="sec-t">{ico.video} Vídeos — Repost Automático</h2>
             <p style={{color:"var(--t2)",fontSize:14,marginBottom:20,lineHeight:1.65}}>
-              Envie links do TikTok ou Instagram Reels para o workflow n8n. Ele faz scrape, gera legendas otimizadas com Gemini AI e salva no Google Sheets.
+              Envie links do TikTok ou Instagram Reels para o workflow n8n.
             </p>
- 
             <div className="card" style={{marginBottom:16}}>
               <label className="lbl">URL do vídeo (TikTok ou Instagram Reels)</label>
               <div style={{display:"flex",gap:10}}>
                 <input className="inp" value={vidUrl} onChange={e=>setVidUrl(e.target.value)}
-                  placeholder="https://www.tiktok.com/@user/video/... ou https://instagram.com/reel/..."
+                  placeholder="https://www.tiktok.com/@user/video/..."
                   onKeyDown={e=>e.key==="Enter"&&sendVideo()} style={{flex:1}} />
                 <button className="btn btn-primary" onClick={sendVideo} disabled={vidLoad} style={{flexShrink:0}}>
                   {vidLoad ? ico.refresh : ico.send} {vidLoad?"Enviando…":"Enviar"}
                 </button>
               </div>
             </div>
- 
             <div className="card" style={{marginBottom:16}}>
-              <h3 className="sec-t" style={{fontSize:14}}>{ico.bolt} Fluxo do Workflow n8n</h3>
+              <h3 className="sec-t" style={{fontSize:14}}>{ico.bolt} Fluxo n8n</h3>
               <div className="wf-steps">
-                {[
-                  {i:"📩",n:"Webhook",s:"Recebe link"},
-                  {i:"🔀",n:"Switch",s:"TikTok / Insta"},
-                  {i:"🕷️",n:"Apify",s:"Scrape vídeo"},
-                  {i:"⬇️",n:"Download",s:"MP4 + base64"},
-                  {i:"🤖",n:"Gemini AI",s:"Nova legenda"},
-                  {i:"📊",n:"Sheets",s:"Salvar tudo"},
-                ].map((step,i,arr) => (
+                {[{i:"📩",n:"Webhook",s:"Recebe link"},{i:"🔀",n:"Switch",s:"TikTok/Insta"},{i:"🕷️",n:"Apify",s:"Scrape"},{i:"⬇️",n:"Download",s:"MP4"},{i:"🤖",n:"Gemini AI",s:"Legenda"},{i:"📊",n:"Sheets",s:"Salvar"}].map((step,i,arr) => (
                   <div key={i} style={{display:"flex",alignItems:"center",gap:6}}>
-                    <div className="wf-step">
-                      <div className="wf-step-icon">{step.i}</div>
-                      <div className="wf-step-name">{step.n}</div>
-                      <div className="wf-step-sub">{step.s}</div>
-                    </div>
+                    <div className="wf-step"><div className="wf-step-icon">{step.i}</div><div className="wf-step-name">{step.n}</div><div className="wf-step-sub">{step.s}</div></div>
                     {i < arr.length-1 && <span className="wf-arrow">→</span>}
                   </div>
                 ))}
               </div>
             </div>
- 
             {vidHist.length > 0 && (
               <div>
-                <h3 className="sec-t" style={{fontSize:14}}>{ico.check} Histórico de envios</h3>
+                <h3 className="sec-t" style={{fontSize:14}}>{ico.check} Histórico</h3>
                 <div style={{display:"flex",flexDirection:"column",gap:8}}>
                   {vidHist.map((v,i) => (
                     <div key={i} className="vid-item">
@@ -705,26 +862,13 @@ export default function SocialHub() {
                 </div>
               </div>
             )}
- 
-            {vidHist.length === 0 && (
-              <div className="card tip" style={{marginTop:4}}>
-                <h3 className="sec-t" style={{fontSize:14,color:accent}}>{ico.star} Como funciona</h3>
-                <div style={{color:"var(--t2)",fontSize:13,lineHeight:1.85}}>
-                  O workflow n8n recebe links via webhook (daqui ou do WhatsApp), detecta se é TikTok ou Instagram,
-                  usa <strong>Apify</strong> para baixar o vídeo e extrair dados, converte para base64,
-                  envia para o <strong>Gemini 2.5 Flash</strong> que analisa o vídeo e cria uma legenda viral
-                  com hooks, créditos e hashtags. Tudo é salvo no <strong>Google Sheets</strong> com título, legenda e status.
-                </div>
-              </div>
-            )}
           </div>
         )}
- 
+
         {/* TAB: ARTE */}
         {tab === "art" && (
           <div className="fade-in">
             <h2 className="sec-t">{ico.art} Arte Gerada</h2>
- 
             {!img && !genning && (
               <div className="card empty">
                 <div className="empty-icon">{ico.art}</div>
@@ -732,14 +876,12 @@ export default function SocialHub() {
                 <div className="empty-sub">Vá em Notícias, selecione um post e clique em Gerar</div>
               </div>
             )}
- 
             {genning && (
               <div className="card empty">
                 <div style={{fontSize:36,animation:"spin 1s linear infinite",display:"inline-block"}}>🎨</div>
                 <div className="empty-title" style={{marginTop:12}}>Gerando arte…</div>
               </div>
             )}
- 
             {img && !genning && (
               <div className="g-art">
                 <div>
@@ -764,22 +906,12 @@ export default function SocialHub() {
                   <button className={`btn ${copied?"btn-success":"btn-ghost"}`} style={{marginTop:8}} onClick={copyCaption}>
                     {copied ? ico.check : ico.copy} {copied ? "Copiado!" : "Copiar legenda"}
                   </button>
-                  {sel && (
-                    <div className="card card-sm" style={{marginTop:14}}>
-                      <div className="lbl">Dados do post</div>
-                      <div style={{fontSize:13,color:"var(--t2)",lineHeight:1.8}}>
-                        <strong style={{color:"var(--t1)"}}>Título:</strong> {sel.title}<br/>
-                        <strong style={{color:"var(--t1)"}}>Link:</strong> <span style={{color:accent}}>{sel.link}</span><br/>
-                        <strong style={{color:"var(--t1)"}}>Categorias:</strong> {sel.cats.join(", ")}
-                      </div>
-                    </div>
-                  )}
                 </div>
               </div>
             )}
           </div>
         )}
- 
+
         {/* TAB: PUBLICAR */}
         {tab === "pub" && (
           <div className="fade-in">
@@ -791,15 +923,13 @@ export default function SocialHub() {
               </div>
             ) : (
               <div className="g-pub">
-                <div>
-                  <div className="preview-wrap"><img src={img} alt="" /></div>
-                </div>
+                <div><div className="preview-wrap"><img src={img} alt="" /></div></div>
                 <div style={{display:"flex",flexDirection:"column",gap:14}}>
                   <div className="card">
                     <h3 className="sec-t" style={{fontSize:14,margin:0,marginBottom:12}}>{ico.bolt} Webhook</h3>
                     <div style={{marginBottom:10}}>
                       <label className="lbl">URL (Make / Zapier / n8n)</label>
-                      <input className="inp" value={portal.webhookPublish} onChange={e=>up("webhookPublish",e.target.value)} placeholder="https://hook.us1.make.com/..." />
+                      <input className="inp" value={portal.webhookPublish||portal.webhook_publish||""} onChange={e=>upAndSave("webhookPublish",e.target.value)} placeholder="https://hook.us1.make.com/..." />
                     </div>
                     <div style={{marginBottom:12}}>
                       <label className="lbl">Legenda</label>
@@ -814,79 +944,65 @@ export default function SocialHub() {
                     {pubSt==="ok" && <div className="toast toast-ok">{ico.check} Enviado com sucesso!</div>}
                     {pubSt==="err" && <div className="toast toast-err">{ico.x} Erro. Verifique o webhook.</div>}
                   </div>
-                  <div className="g2">
-                    <div className="card card-sm">
-                      <h4 style={{fontSize:13,fontWeight:700,marginBottom:6,display:"flex",alignItems:"center",gap:6}}>{ico.dl} Manual</h4>
-                      <div style={{fontSize:12,color:"var(--t2)",lineHeight:1.75}}>
-                        1. Download a imagem<br/>2. Copie a legenda<br/>3. Poste no app
-                      </div>
-                    </div>
-                    <div className="card card-sm">
-                      <h4 style={{fontSize:13,fontWeight:700,marginBottom:6,display:"flex",alignItems:"center",gap:6}}>{ico.link} API Direta</h4>
-                      <div style={{fontSize:12,color:"var(--t2)",lineHeight:1.75}}>
-                        Instagram Graph API + Facebook Pages API para automação total
-                      </div>
-                    </div>
-                  </div>
                 </div>
               </div>
             )}
           </div>
         )}
- 
+
         {/* TAB: CONFIG */}
         {tab === "cfg" && (
           <div className="fade-in">
             <div className="flex" style={{justifyContent:"space-between",marginBottom:16}}>
               <h2 className="sec-t" style={{margin:0}}>{ico.gear} {portal.name}</h2>
-              {portals.length > 1 && (
-                <button className="btn btn-danger" onClick={() => { if(portals.length<=1) return; setPortals(p=>p.filter((_,j)=>j!==pi)); if(pi>0) setPi(pi-1); }}>
-                  {ico.trash} Excluir portal
-                </button>
-              )}
+              <div className="flex" style={{gap:8}}>
+                {saving && <span className="save-indicator">{ico.save} Salvando…</span>}
+                {!saving && <span className="save-indicator" style={{color:"#039855"}}>{ico.check} Salvo</span>}
+                {portals.length > 1 && (
+                  <button className="btn btn-danger" onClick={deletePortal}>
+                    {ico.trash} Excluir
+                  </button>
+                )}
+              </div>
             </div>
- 
+
             <div className="card sec">
               <h3 className="sec-t" style={{fontSize:14}}>{ico.news} Portal</h3>
               <div className="g2">
-                <div><label className="lbl">Nome</label><input className="inp" value={portal.name} onChange={e=>up("name",e.target.value)} /></div>
-                <div><label className="lbl">URL WordPress</label><input className="inp" value={portal.url} onChange={e=>up("url",e.target.value)} placeholder="https://meusite.com.br" /></div>
-                <div><label className="lbl">CTA da Arte</label><input className="inp" value={portal.cta} onChange={e=>up("cta",e.target.value)} /></div>
+                <div><label className="lbl">Nome</label><input className="inp" value={portal.name||""} onChange={e=>upAndSave("name",e.target.value)} /></div>
+                <div><label className="lbl">URL WordPress</label><input className="inp" value={portal.url||""} onChange={e=>upAndSave("url",e.target.value)} placeholder="https://meusite.com.br" /></div>
+                <div><label className="lbl">CTA da Arte</label><input className="inp" value={portal.cta||""} onChange={e=>upAndSave("cta",e.target.value)} /></div>
                 <div>
                   <label className="lbl">Cor</label>
                   <div className="flex" style={{gap:6,marginTop:2}}>
                     {COLORS.map(cl => (
                       <div key={cl} className={`color-pick ${portal.color===cl?"on":""}`}
-                        style={{background:cl}} onClick={() => up("color",cl)} />
+                        style={{background:cl}} onClick={() => upAndSave("color",cl)} />
                     ))}
-                    <input type="color" value={portal.color} onChange={e=>up("color",e.target.value)}
+                    <input type="color" value={portal.color||"#FF6B35"} onChange={e=>upAndSave("color",e.target.value)}
                       style={{width:28,height:28,padding:0,border:"none",borderRadius:8,cursor:"pointer"}} />
                   </div>
                 </div>
               </div>
             </div>
- 
+
             <div className="card sec">
               <h3 className="sec-t" style={{fontSize:14}}>{ico.link} Redes Sociais</h3>
               <div className="g3">
-                <div><label className="lbl">Instagram</label><input className="inp" value={portal.instagram} onChange={e=>up("instagram",e.target.value)} placeholder="@perfil" /></div>
-                <div><label className="lbl">Facebook</label><input className="inp" value={portal.facebook} onChange={e=>up("facebook",e.target.value)} placeholder="fb.com/pagina" /></div>
-                <div><label className="lbl">TikTok</label><input className="inp" value={portal.tiktok} onChange={e=>up("tiktok",e.target.value)} placeholder="@tiktok" /></div>
+                <div><label className="lbl">Instagram</label><input className="inp" value={portal.instagram||""} onChange={e=>upAndSave("instagram",e.target.value)} placeholder="@perfil" /></div>
+                <div><label className="lbl">Facebook</label><input className="inp" value={portal.facebook||""} onChange={e=>upAndSave("facebook",e.target.value)} placeholder="fb.com/pagina" /></div>
+                <div><label className="lbl">TikTok</label><input className="inp" value={portal.tiktok||""} onChange={e=>upAndSave("tiktok",e.target.value)} placeholder="@tiktok" /></div>
               </div>
             </div>
- 
+
             <div className="card sec">
               <h3 className="sec-t" style={{fontSize:14}}>{ico.bolt} Webhooks</h3>
               <div className="g2">
-                <div><label className="lbl">Webhook publicação (Make/Zapier)</label><input className="inp" value={portal.webhookPublish} onChange={e=>up("webhookPublish",e.target.value)} placeholder="https://hook.us1.make.com/..." /></div>
-                <div><label className="lbl">Webhook n8n (Vídeos)</label><input className="inp" value={portal.webhookN8n} onChange={e=>up("webhookN8n",e.target.value)} placeholder="https://n8n.seusite.com/webhook/video" /></div>
-              </div>
-              <div style={{marginTop:14}}>
-                <label className="lbl">Google Sheets ID (Vídeos)</label>
-                <input className="inp" value={portal.sheetsId} onChange={e=>up("sheetsId",e.target.value)} placeholder="1eJOdlq-bs2jsws7V_AKv..." />
+                <div><label className="lbl">Webhook publicação (Make/Zapier)</label><input className="inp" value={portal.webhookPublish||portal.webhook_publish||""} onChange={e=>upAndSave("webhookPublish",e.target.value)} placeholder="https://hook.us1.make.com/..." /></div>
+                <div><label className="lbl">Webhook n8n (Vídeos)</label><input className="inp" value={portal.webhookN8n||portal.webhook_n8n||""} onChange={e=>upAndSave("webhookN8n",e.target.value)} placeholder="https://n8n.seusite.com/webhook/video" /></div>
               </div>
             </div>
- 
+
             <div className="card sec">
               <h3 className="sec-t" style={{fontSize:14}}>{ico.art} Assets Visuais</h3>
               <div className="flex">
@@ -895,9 +1011,8 @@ export default function SocialHub() {
                 </button>
                 <input ref={logoR} type="file" accept="image/*" hidden onChange={e => {
                   const f = e.target.files?.[0]; if(!f) return;
-                  const r = new FileReader(); r.onload = ev => up("logo", ev.target.result); r.readAsDataURL(f);
+                  const r = new FileReader(); r.onload = ev => upAndSave("logo", ev.target.result); r.readAsDataURL(f);
                 }} />
- 
                 <button className="btn btn-ghost" onClick={() => maskR.current?.click()}>
                   {ico.layout} {mask ? "Trocar Máscara" : "Upload Máscara PNG"}
                 </button>
@@ -905,33 +1020,9 @@ export default function SocialHub() {
                   const f = e.target.files?.[0]; if(!f) return;
                   const r = new FileReader(); r.onload = ev => setMask(ev.target.result); r.readAsDataURL(f);
                 }} />
- 
                 {mask && <button className="btn btn-danger" onClick={() => setMask(null)}>{ico.trash} Remover máscara</button>}
                 {portal.logo && <span className="badge" style={{background:"#ECFDF3",color:"#039855"}}>Logo ✓</span>}
                 {mask && <span className="badge" style={{background:"#ECFDF3",color:"#039855"}}>Máscara ✓</span>}
-              </div>
-            </div>
- 
-            <div className="g2" style={{marginBottom:24}}>
-              <div className="card card-sm tip">
-                <h4 style={{fontSize:13,fontWeight:700,marginBottom:8,color:accent}}>📰 Notícias → Redes</h4>
-                <div style={{fontSize:12,color:"var(--t2)",lineHeight:1.85}}>
-                  1. Cenário no <strong>Make.com</strong><br/>
-                  2. Trigger: Custom Webhook<br/>
-                  3. Facebook Pages → Create Photo<br/>
-                  4. Instagram Business → Create Photo<br/>
-                  5. Mapeie: image + caption
-                </div>
-              </div>
-              <div className="card card-sm tip">
-                <h4 style={{fontSize:13,fontWeight:700,marginBottom:8,color:accent}}>🎬 Vídeos → Repost</h4>
-                <div style={{fontSize:12,color:"var(--t2)",lineHeight:1.85}}>
-                  1. Workflow <strong>n8n</strong> com Webhook<br/>
-                  2. Switch: TikTok ou Instagram<br/>
-                  3. Apify scrape → Gemini legenda<br/>
-                  4. Salva no Google Sheets<br/>
-                  5. Também funciona via WhatsApp
-                </div>
               </div>
             </div>
           </div>
