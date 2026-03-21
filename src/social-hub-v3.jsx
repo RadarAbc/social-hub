@@ -642,8 +642,8 @@ export default function SocialHub() {
         .wf-arrow { display: flex; align-items: center; color: var(--t3); font-size: 14px; }
         .vid-item { display: flex; align-items: center; gap: 12px; padding: 14px 16px; background: var(--card); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); }
         .vid-dot { width: 38px; height: 38px; border-radius: 10px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
-        .preview-wrap { border-radius: 16px; overflow: hidden; border: 1px solid var(--border); box-shadow: var(--shadow2); background: var(--card); }
-        .preview-wrap img { width: 100%; display: block; }
+        .preview-wrap { border-radius: 16px; overflow: hidden; border: 1px solid var(--border); box-shadow: var(--shadow2); background: var(--card); max-width: 380px; margin: 0 auto; }
+        .preview-wrap img { width: 100%; height: auto; display: block; }
         .toast { margin-top: 10px; padding: 10px 16px; border-radius: 10px; font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
         .toast-ok { background: #ECFDF3; color: #039855; }
         .toast-err { background: #FEF3F2; color: #D92D20; }
