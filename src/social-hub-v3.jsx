@@ -1,17 +1,17 @@
 import { useState, useEffect, useRef, useCallback } from "react";
-
+ 
 /* ═══════════════════════════════════════════════════════════════
    SocialHub v3 — WordPress + Vídeos → Redes Sociais
    Ultra-clean · Editorial · Mobile-first · Multi-portal
    ═══════════════════════════════════════════════════════════════ */
-
+ 
 const FORMATS = {
   feed:    { w: 1080, h: 1350, label: "Feed",    tag: "1080×1350" },
   stories: { w: 1080, h: 1920, label: "Stories", tag: "1080×1920" },
 };
-
+ 
 const COLORS = ["#FF6B35","#2EC4B6","#5B5EA6","#E84855","#3185FC","#43AA8B","#F72585","#4361EE"];
-
+ 
 const newPortal = (i) => ({
   id: Date.now() + "_" + i,
   name: `Portal ${i + 1}`,
@@ -26,10 +26,10 @@ const newPortal = (i) => ({
   webhookN8n: "",
   sheetsId: "",
 });
-
+ 
 const d = (h) => { const t = document.createElement("textarea"); t.innerHTML = h; return t.value; };
 const st = (h) => h.replace(/<[^>]*>/g, "");
-
+ 
 async function wpFetch(url, n = 12) {
   const base = url.replace(/\/+$/, "");
   const r = await fetch(`${base}/wp-json/wp/v2/posts?per_page=${n}&_embed&orderby=date&order=desc`);
@@ -44,7 +44,7 @@ async function wpFetch(url, n = 12) {
     cats: (p._embedded?.["wp:term"]?.[0] || []).map(c => c.name),
   }));
 }
-
+ 
 // Converte URL para base64 via proxy local do Vite
 async function urlToBase64(url) {
   try {
@@ -59,7 +59,7 @@ async function urlToBase64(url) {
     });
   } catch { return null; }
 }
-
+ 
 function loadImg(s) {
   return new Promise((res, rej) => {
     const i = new Image();
@@ -68,7 +68,7 @@ function loadImg(s) {
     i.src = s;
   });
 }
-
+ 
 function wrapLines(ctx, txt, mw, ml) {
   const words = txt.split(" "), lines = []; let cur = "";
   for (const w of words) {
@@ -80,18 +80,18 @@ function wrapLines(ctx, txt, mw, ml) {
   if (lines.length === ml && lines[ml-1]?.length > 3) lines[ml-1] = lines[ml-1].slice(0,-3) + "…";
   return lines;
 }
-
+ 
 function rrect(ctx, x, y, w, h, r) {
   ctx.beginPath(); ctx.moveTo(x+r,y); ctx.lineTo(x+w-r,y); ctx.quadraticCurveTo(x+w,y,x+w,y+r);
   ctx.lineTo(x+w,y+h-r); ctx.quadraticCurveTo(x+w,y+h,x+w-r,y+h); ctx.lineTo(x+r,y+h);
   ctx.quadraticCurveTo(x,y+h,x,y+h-r); ctx.lineTo(x,y+r); ctx.quadraticCurveTo(x,y,x+r,y); ctx.closePath();
 }
-
+ 
 async function makeArt(post, portal, fmt, mask) {
   const { w, h } = FORMATS[fmt];
   const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
   const ctx = cv.getContext("2d");
-
+ 
   if (post.img) {
     try {
       const b64 = await urlToBase64(post.img);
@@ -108,20 +108,20 @@ async function makeArt(post, portal, fmt, mask) {
     g.addColorStop(0, portal.color); g.addColorStop(1,"#111");
     ctx.fillStyle = g; ctx.fillRect(0,0,w,h);
   }
-
+ 
   const ov = ctx.createLinearGradient(0,h*0.15,0,h);
   ov.addColorStop(0,"rgba(0,0,0,0)"); ov.addColorStop(0.4,"rgba(0,0,0,0.35)"); ov.addColorStop(1,"rgba(0,0,0,0.82)");
   ctx.fillStyle=ov; ctx.fillRect(0,0,w,h);
   const tg = ctx.createLinearGradient(0,0,0,h*0.18);
   tg.addColorStop(0,"rgba(0,0,0,0.5)"); tg.addColorStop(1,"rgba(0,0,0,0)");
   ctx.fillStyle=tg; ctx.fillRect(0,0,w,h*0.18);
-
+ 
   if (mask) { try { const m = await loadImg(mask); ctx.drawImage(m,0,0,w,h); } catch {} }
-
+ 
   const pad = 72; let yy = h - 390;
-
+ 
   ctx.fillStyle = portal.color; ctx.fillRect(pad, yy-14, 50, 4); ctx.fillRect(pad+58, yy-14, 16, 4);
-
+ 
   if (post.cats?.length) {
     const cat = post.cats[0].toUpperCase();
     ctx.font = "700 16px 'Outfit', sans-serif";
@@ -129,32 +129,32 @@ async function makeArt(post, portal, fmt, mask) {
     ctx.fillStyle = portal.color; rrect(ctx, pad, 50, cw+26, 32, 7); ctx.fill();
     ctx.fillStyle = "#FFF"; ctx.textBaseline = "middle"; ctx.fillText(cat, pad+13, 66);
   }
-
+ 
   ctx.fillStyle = "#FFF"; ctx.font = "800 48px 'Outfit', sans-serif"; ctx.textBaseline = "top";
   wrapLines(ctx, post.title, w-pad*2, 4).forEach((l,i) => ctx.fillText(l, pad, yy + i*58));
   yy += wrapLines(ctx, post.title, w-pad*2, 4).length * 58 + 16;
-
+ 
   if (post.excerpt) {
     ctx.fillStyle = "rgba(255,255,255,0.82)"; ctx.font = "400 19px 'Outfit', sans-serif";
     wrapLines(ctx, post.excerpt, w-pad*2, 3).forEach((l,i) => ctx.fillText(l, pad, yy + i*27));
     yy += wrapLines(ctx, post.excerpt, w-pad*2, 3).length * 27 + 22;
   }
-
+ 
   const cta = portal.cta || "Leia mais →";
   ctx.font = "700 20px 'Outfit', sans-serif";
   const ctw = ctx.measureText(cta).width+44;
   ctx.fillStyle = portal.color; rrect(ctx, pad, yy, ctw, 48, 24); ctx.fill();
   ctx.fillStyle = "#FFF"; ctx.textBaseline = "middle"; ctx.fillText(cta, pad+22, yy+24);
-
+ 
   if (portal.logo) { try { const lg = await loadImg(portal.logo); const lh=44,lw=(lg.width/lg.height)*lh; ctx.drawImage(lg,w-pad-lw,46,lw,lh); } catch {} }
-
+ 
   return cv.toDataURL("image/png");
 }
-
+ 
 const Ic = ({children, size=18}) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{children}</svg>
 );
-
+ 
 const ico = {
   news:     <Ic><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10A15.3 15.3 0 0112 2z"/></Ic>,
   video:    <Ic><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></Ic>,
@@ -176,7 +176,7 @@ const ico = {
   play:     <Ic><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></Ic>,
   star:     <Ic><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></Ic>,
 };
-
+ 
 export default function SocialHub() {
   const [portals, setPortals] = useState(() => {
     try { const v = localStorage.getItem("sh3"); return v ? JSON.parse(v) : [newPortal(0)]; } catch { return [newPortal(0)]; }
@@ -203,10 +203,10 @@ export default function SocialHub() {
   const [drop, setDrop] = useState(false);
   const [copied, setCopied] = useState(false);
   const maskR = useRef(null), logoR = useRef(null);
-
+ 
   const portal = portals[pi] || portals[0];
   const accent = portal.color;
-
+ 
   useEffect(() => { try { localStorage.setItem("sh3", JSON.stringify(portals)); } catch {} }, [portals]);
   useEffect(() => {
     if (!document.getElementById("sh3-fonts")) {
@@ -215,16 +215,16 @@ export default function SocialHub() {
       l.rel = "stylesheet"; document.head.appendChild(l);
     }
   }, []);
-
+ 
   const up = (k,v) => setPortals(p => p.map((x,i) => i===pi ? {...x,[k]:v} : x));
-
+ 
   const fetchPosts = useCallback(async () => {
     if (!portal.url) { setErr("Adicione a URL do WordPress nas Configurações"); return; }
     setLoading(true); setErr(null);
     try { setPosts(await wpFetch(portal.url)); } catch(e) { setErr(e.message); }
     setLoading(false);
   }, [portal.url]);
-
+ 
   const generate = async (post) => {
     setGenning(true); setSel(post);
     try {
@@ -235,7 +235,7 @@ export default function SocialHub() {
     } catch(e) { setErr(e.message); }
     setGenning(false);
   };
-
+ 
   const batchGen = async () => {
     setBLoad(true); const r = [];
     for (const id of bSel) {
@@ -244,9 +244,9 @@ export default function SocialHub() {
     }
     setBRes(r); setBLoad(false);
   };
-
+ 
   const dl = (url,name) => { const a=document.createElement("a"); a.href=url; a.download=name||"post.png"; a.click(); };
-
+ 
   const publish = async () => {
     if (!portal.webhookPublish) { setErr("Configure o webhook de publicação"); return; }
     setPubSt("sending");
@@ -256,7 +256,7 @@ export default function SocialHub() {
     } catch { setPubSt("err"); }
     setTimeout(()=>setPubSt(null),3500);
   };
-
+ 
   const sendVideo = async () => {
     if (!vidUrl) { setErr("Cole a URL do vídeo"); return; }
     if (!portal.webhookN8n) { setErr("Configure o webhook n8n nas Configurações"); return; }
@@ -270,9 +270,9 @@ export default function SocialHub() {
     } catch(e) { setErr(e.message); }
     setVidLoad(false);
   };
-
+ 
   const copyCaption = () => { navigator.clipboard?.writeText(caption); setCopied(true); setTimeout(()=>setCopied(false),2000); };
-
+ 
   const tabs = [
     { id:"news",  icon:ico.news,  label:"Notícias" },
     { id:"video", icon:ico.video, label:"Vídeos" },
@@ -280,7 +280,7 @@ export default function SocialHub() {
     { id:"pub",   icon:ico.send,  label:"Publicar" },
     { id:"cfg",   icon:ico.gear,  label:"Config" },
   ];
-
+ 
   return (
     <div className="sh-app">
       <style>{`
@@ -492,7 +492,7 @@ export default function SocialHub() {
           .sh-nav button span { display: none; }
           .sh-nav button { padding: 10px 14px; }
           .sh-logo span:not(em) { display: none; }
-          .post-card .btn { display: none; }
+          .post-card .btn { padding: 8px 12px; font-size: 12px; }
           .sh-body { padding: 16px 12px; }
         }
         @media (max-width: 480px) {
@@ -501,7 +501,7 @@ export default function SocialHub() {
           .post-img, .post-placeholder { width: 60px; height: 60px; }
         }
       `}</style>
-
+ 
       <header className="sh-hdr">
         <div className="sh-hdr-in">
           <div className="sh-logo">
@@ -533,7 +533,7 @@ export default function SocialHub() {
           </div>
         </div>
       </header>
-
+ 
       <div className="sh-body">
         <nav className="sh-nav">
           {tabs.map(t => (
@@ -542,14 +542,14 @@ export default function SocialHub() {
             </button>
           ))}
         </nav>
-
+ 
         {err && (
           <div className="err-bar">
             <span style={{flex:1}}>{err}</span>
             <button className="btn btn-ghost" style={{padding:"4px 8px"}} onClick={() => setErr(null)}>{ico.x}</button>
           </div>
         )}
-
+ 
         {/* TAB: NOTÍCIAS */}
         {tab === "news" && (
           <div className="fade-in">
@@ -566,7 +566,7 @@ export default function SocialHub() {
                 </button>
               </div>
             </div>
-
+ 
             <div className="flex" style={{gap:6,marginBottom:16}}>
               <span style={{fontSize:11,fontWeight:700,color:"var(--t3)"}}>FORMATO</span>
               {Object.entries(FORMATS).map(([k,v]) => (
@@ -576,7 +576,7 @@ export default function SocialHub() {
                 </button>
               ))}
             </div>
-
+ 
             {!loading && posts.length === 0 && (
               <div className="card empty">
                 <div className="empty-icon">{ico.news}</div>
@@ -584,7 +584,7 @@ export default function SocialHub() {
                 <div className="empty-sub">Configure a URL em Config e clique em Buscar</div>
               </div>
             )}
-
+ 
             <div style={{display:"flex",flexDirection:"column",gap:10}}>
               {posts.map(post => (
                 <div key={post.id} className={`post-card ${(sel?.id===post.id||bSel.has(post.id))?"on":""}`}
@@ -615,7 +615,7 @@ export default function SocialHub() {
                 </div>
               ))}
             </div>
-
+ 
             {batch && bSel.size > 0 && (
               <div className="card" style={{position:"sticky",bottom:12,marginTop:14,display:"flex",alignItems:"center",justifyContent:"space-between",boxShadow:"var(--shadow3)"}}>
                 <span style={{fontWeight:700}}>{bSel.size} selecionados</span>
@@ -624,7 +624,7 @@ export default function SocialHub() {
                 </button>
               </div>
             )}
-
+ 
             {bRes.length > 0 && (
               <div style={{marginTop:20}}>
                 <h3 className="sec-t">{ico.check} Batch</h3>
@@ -644,7 +644,7 @@ export default function SocialHub() {
             )}
           </div>
         )}
-
+ 
         {/* TAB: VÍDEOS */}
         {tab === "video" && (
           <div className="fade-in">
@@ -652,7 +652,7 @@ export default function SocialHub() {
             <p style={{color:"var(--t2)",fontSize:14,marginBottom:20,lineHeight:1.65}}>
               Envie links do TikTok ou Instagram Reels para o workflow n8n. Ele faz scrape, gera legendas otimizadas com Gemini AI e salva no Google Sheets.
             </p>
-
+ 
             <div className="card" style={{marginBottom:16}}>
               <label className="lbl">URL do vídeo (TikTok ou Instagram Reels)</label>
               <div style={{display:"flex",gap:10}}>
@@ -664,7 +664,7 @@ export default function SocialHub() {
                 </button>
               </div>
             </div>
-
+ 
             <div className="card" style={{marginBottom:16}}>
               <h3 className="sec-t" style={{fontSize:14}}>{ico.bolt} Fluxo do Workflow n8n</h3>
               <div className="wf-steps">
@@ -687,7 +687,7 @@ export default function SocialHub() {
                 ))}
               </div>
             </div>
-
+ 
             {vidHist.length > 0 && (
               <div>
                 <h3 className="sec-t" style={{fontSize:14}}>{ico.check} Histórico de envios</h3>
@@ -705,7 +705,7 @@ export default function SocialHub() {
                 </div>
               </div>
             )}
-
+ 
             {vidHist.length === 0 && (
               <div className="card tip" style={{marginTop:4}}>
                 <h3 className="sec-t" style={{fontSize:14,color:accent}}>{ico.star} Como funciona</h3>
@@ -719,12 +719,12 @@ export default function SocialHub() {
             )}
           </div>
         )}
-
+ 
         {/* TAB: ARTE */}
         {tab === "art" && (
           <div className="fade-in">
             <h2 className="sec-t">{ico.art} Arte Gerada</h2>
-
+ 
             {!img && !genning && (
               <div className="card empty">
                 <div className="empty-icon">{ico.art}</div>
@@ -732,14 +732,14 @@ export default function SocialHub() {
                 <div className="empty-sub">Vá em Notícias, selecione um post e clique em Gerar</div>
               </div>
             )}
-
+ 
             {genning && (
               <div className="card empty">
                 <div style={{fontSize:36,animation:"spin 1s linear infinite",display:"inline-block"}}>🎨</div>
                 <div className="empty-title" style={{marginTop:12}}>Gerando arte…</div>
               </div>
             )}
-
+ 
             {img && !genning && (
               <div className="g-art">
                 <div>
@@ -779,7 +779,7 @@ export default function SocialHub() {
             )}
           </div>
         )}
-
+ 
         {/* TAB: PUBLICAR */}
         {tab === "pub" && (
           <div className="fade-in">
@@ -833,7 +833,7 @@ export default function SocialHub() {
             )}
           </div>
         )}
-
+ 
         {/* TAB: CONFIG */}
         {tab === "cfg" && (
           <div className="fade-in">
@@ -845,7 +845,7 @@ export default function SocialHub() {
                 </button>
               )}
             </div>
-
+ 
             <div className="card sec">
               <h3 className="sec-t" style={{fontSize:14}}>{ico.news} Portal</h3>
               <div className="g2">
@@ -865,7 +865,7 @@ export default function SocialHub() {
                 </div>
               </div>
             </div>
-
+ 
             <div className="card sec">
               <h3 className="sec-t" style={{fontSize:14}}>{ico.link} Redes Sociais</h3>
               <div className="g3">
@@ -874,7 +874,7 @@ export default function SocialHub() {
                 <div><label className="lbl">TikTok</label><input className="inp" value={portal.tiktok} onChange={e=>up("tiktok",e.target.value)} placeholder="@tiktok" /></div>
               </div>
             </div>
-
+ 
             <div className="card sec">
               <h3 className="sec-t" style={{fontSize:14}}>{ico.bolt} Webhooks</h3>
               <div className="g2">
@@ -886,7 +886,7 @@ export default function SocialHub() {
                 <input className="inp" value={portal.sheetsId} onChange={e=>up("sheetsId",e.target.value)} placeholder="1eJOdlq-bs2jsws7V_AKv..." />
               </div>
             </div>
-
+ 
             <div className="card sec">
               <h3 className="sec-t" style={{fontSize:14}}>{ico.art} Assets Visuais</h3>
               <div className="flex">
@@ -897,7 +897,7 @@ export default function SocialHub() {
                   const f = e.target.files?.[0]; if(!f) return;
                   const r = new FileReader(); r.onload = ev => up("logo", ev.target.result); r.readAsDataURL(f);
                 }} />
-
+ 
                 <button className="btn btn-ghost" onClick={() => maskR.current?.click()}>
                   {ico.layout} {mask ? "Trocar Máscara" : "Upload Máscara PNG"}
                 </button>
@@ -905,13 +905,13 @@ export default function SocialHub() {
                   const f = e.target.files?.[0]; if(!f) return;
                   const r = new FileReader(); r.onload = ev => setMask(ev.target.result); r.readAsDataURL(f);
                 }} />
-
+ 
                 {mask && <button className="btn btn-danger" onClick={() => setMask(null)}>{ico.trash} Remover máscara</button>}
                 {portal.logo && <span className="badge" style={{background:"#ECFDF3",color:"#039855"}}>Logo ✓</span>}
                 {mask && <span className="badge" style={{background:"#ECFDF3",color:"#039855"}}>Máscara ✓</span>}
               </div>
             </div>
-
+ 
             <div className="g2" style={{marginBottom:24}}>
               <div className="card card-sm tip">
                 <h4 style={{fontSize:13,fontWeight:700,marginBottom:8,color:accent}}>📰 Notícias → Redes</h4>
