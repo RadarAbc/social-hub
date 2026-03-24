@@ -96,8 +96,215 @@ async function loadDesignElements(portalId, fmt) {
   } catch { return null; }
 }
 
+// Precarrega fontes Google antes de renderizar no canvas
+async function preloadFonts(elements) {
+  const families = [...new Set(
+    elements
+      .filter(el => el.fontFamily && el.fontFamily !== "sans-serif")
+      .map(el => el.fontFamily)
+  )];
+  if (!families.length) return;
+  const url = `https://fonts.googleapis.com/css2?${families.map(f=>`family=${f.replace(/ /g,"+")  }:wght@400;500;600;700;800;900`).join("&")}&display=swap`;
+  try {
+    await new Promise((res, rej) => {
+      const existing = document.querySelector(`link[data-shfonts]`);
+      if (existing) { res(); return; }
+      const link = document.createElement("link");
+      link.rel = "stylesheet"; link.href = url;
+      link.setAttribute("data-shfonts", "1");
+      link.onload = res; link.onerror = res; // resolve mesmo se falhar
+      document.head.appendChild(link);
+    });
+    // Aguarda o browser carregar as fontes (FontFace API)
+    await document.fonts.ready;
+  } catch {}
+}
+
+// ── Renderiza o canvas com os elements do DesignEditor ────────
+async function makeArtFromElements(post, portal, fmt, mask, elements) {
+  const { w, h } = FORMATS[fmt];
+  const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+  const ctx = cv.getContext("2d");
+  const accent = portal.color || "#FF6B35";
+  const resolveColor = c => c === "__accent__" ? accent : c;
+
+  // 1. Imagem de fundo (foto do post)
+  let bgImg = null;
+  if (post.img) {
+    try {
+      const b64 = await urlToBase64(post.img);
+      bgImg = await loadImg(b64 || post.img);
+    } catch {}
+  }
+  if (bgImg) {
+    const ir = bgImg.width/bgImg.height, cr = w/h;
+    let sw,sh,sx,sy;
+    if (ir>cr) { sh=bgImg.height; sw=sh*cr; sx=(bgImg.width-sw)/2; sy=0; }
+    else { sw=bgImg.width; sh=sw/cr; sx=0; sy=(bgImg.height-sh)/2; }
+    ctx.drawImage(bgImg,sx,sy,sw,sh,0,0,w,h);
+  } else {
+    const g = ctx.createLinearGradient(0,0,w,h);
+    g.addColorStop(0, accent); g.addColorStop(1,"#111");
+    ctx.fillStyle=g; ctx.fillRect(0,0,w,h);
+  }
+
+  // 2. Máscara PNG (se houver)
+  if (mask) { try { const m = await loadImg(mask); ctx.drawImage(m,0,0,w,h); } catch {} }
+
+  // 3. Renderiza cada element salvo pelo editor
+  for (const el of elements) {
+    ctx.save();
+    switch(el.type) {
+
+      case "overlay": {
+        const ov = ctx.createLinearGradient(0, el.startY * h, 0, h);
+        ov.addColorStop(0,"rgba(0,0,0,0)");
+        ov.addColorStop(0.4,`rgba(0,0,0,${el.opacity*0.43})`);
+        ov.addColorStop(1,`rgba(0,0,0,${el.opacity})`);
+        ctx.fillStyle=ov; ctx.fillRect(0,0,w,h);
+        const tg = ctx.createLinearGradient(0,0,0,h*0.18);
+        tg.addColorStop(0,`rgba(0,0,0,${el.opacity*0.6})`);
+        tg.addColorStop(1,"rgba(0,0,0,0)");
+        ctx.fillStyle=tg; ctx.fillRect(0,0,w,h*0.18);
+        break;
+      }
+
+      case "line": {
+        ctx.fillStyle = resolveColor(el.color);
+        ctx.fillRect(el.x, el.y, el.len1, el.thickness);
+        ctx.fillRect(el.x + el.len1 + el.gap, el.y, el.len2, el.thickness);
+        break;
+      }
+
+      case "badge": {
+        if (!post.cats?.length) break;
+        const cat = post.cats[0].toUpperCase();
+        ctx.font = `${el.fontWeight} ${el.fontSize}px '${el.fontFamily}', sans-serif`;
+        const tw = ctx.measureText(cat).width;
+        const bw = tw + el.padX*2, bh = el.fontSize + el.padY*2;
+        ctx.fillStyle = resolveColor(el.color);
+        rrect(ctx, el.x, el.y, bw, bh, el.radius); ctx.fill();
+        ctx.fillStyle = el.textColor;
+        ctx.textBaseline = "middle";
+        ctx.fillText(cat, el.x + el.padX, el.y + bh/2);
+        break;
+      }
+
+      case "title": {
+        ctx.font = `${el.fontWeight} ${el.fontSize}px '${el.fontFamily}', sans-serif`;
+        ctx.fillStyle = el.color;
+        ctx.textBaseline = "top";
+        wrapLines(ctx, post.title, el.maxW, el.maxLines)
+          .forEach((l,i) => ctx.fillText(l, el.x, el.y + i*el.lineH));
+        break;
+      }
+
+      case "excerpt": {
+        if (!post.excerpt) break;
+        ctx.font = `${el.fontWeight} ${el.fontSize}px '${el.fontFamily}', sans-serif`;
+        ctx.fillStyle = el.color;
+        ctx.textBaseline = "top";
+        wrapLines(ctx, post.excerpt, el.maxW, el.maxLines)
+          .forEach((l,i) => ctx.fillText(l, el.x, el.y + i*el.lineH));
+        break;
+      }
+
+      case "cta": {
+        const ctaText = portal.cta || "Leia mais →";
+        ctx.font = `${el.fontWeight} ${el.fontSize}px '${el.fontFamily}', sans-serif`;
+        const tw = ctx.measureText(ctaText).width;
+        const bw = tw + el.padX*2, bh = el.fontSize + el.padY*2;
+        ctx.fillStyle = resolveColor(el.color);
+        rrect(ctx, el.x, el.y, bw, bh, el.radius); ctx.fill();
+        ctx.fillStyle = el.textColor;
+        ctx.textBaseline = "middle";
+        ctx.fillText(ctaText, el.x + el.padX, el.y + bh/2);
+        break;
+      }
+
+      case "logo": {
+        // Prioridade: src salvo no editor > logo do portal
+        const src = el.src || portal.logo;
+        if (src) {
+          try {
+            const lg = await loadImg(src);
+            const lh = el.h, lw = (lg.width/lg.height)*lh;
+            ctx.drawImage(lg, el.x, el.y, lw, lh);
+          } catch {}
+        }
+        break;
+      }
+
+      case "freetext": {
+        ctx.font = `${el.fontWeight||"400"} ${el.fontSize}px '${el.fontFamily||"Outfit"}', sans-serif`;
+        ctx.fillStyle = el.color || "#FFFFFF";
+        ctx.textBaseline = "top";
+        ctx.fillText(el.text || "", el.x, el.y);
+        break;
+      }
+
+      case "shape": {
+        ctx.globalAlpha = el.opacity || 1;
+        ctx.fillStyle = resolveColor(el.color);
+        if (el.shape === "circle") {
+          ctx.beginPath();
+          ctx.arc(el.x + el.w/2, el.y + el.h/2, Math.min(el.w,el.h)/2, 0, Math.PI*2);
+          ctx.fill();
+        } else {
+          rrect(ctx, el.x, el.y, el.w, el.h, el.radius||0); ctx.fill();
+        }
+        break;
+      }
+
+      case "decoLine": {
+        ctx.strokeStyle = resolveColor(el.color);
+        ctx.lineWidth = el.thickness;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        if (el.dir === "vertical") {
+          ctx.moveTo(el.x, el.y); ctx.lineTo(el.x, el.y + el.len);
+        } else if (el.dir === "diagonal") {
+          ctx.moveTo(el.x, el.y); ctx.lineTo(el.x + el.len, el.y + el.len);
+        } else {
+          ctx.moveTo(el.x, el.y); ctx.lineTo(el.x + el.len, el.y);
+        }
+        ctx.stroke();
+        break;
+      }
+
+      case "extraLogo": {
+        if (el.src) {
+          try {
+            const img = await loadImg(el.src);
+            ctx.drawImage(img, el.x, el.y, el.w||60, el.h||60);
+          } catch {}
+        }
+        break;
+      }
+    }
+    ctx.restore();
+  }
+
+  return cv.toDataURL("image/png");
+}
+
+// ── makeArt: tenta design customizado, cai no default ─────────
 async function makeArt(post, portal, fmt, mask) {
   const { w, h } = FORMATS[fmt];
+
+  // Tenta carregar design salvo no Supabase
+  let elements = null;
+  if (portal.id) {
+    elements = await loadDesignElements(portal.id, fmt);
+  }
+
+  // Se tem design customizado → usa o renderizador do editor
+  if (elements && elements.length > 0) {
+    await preloadFonts(elements);
+    return makeArtFromElements(post, portal, fmt, mask, elements);
+  }
+
+  // ── Fallback: renderização hardcoded (comportamento original) ─
   const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
   const ctx = cv.getContext("2d");
 
@@ -363,6 +570,7 @@ export default function SocialHub() {
   const [saving, setSaving] = useState(false);
   const [showAdmin, setShowAdmin] = useState(false);
   const [showDesignEditor, setShowDesignEditor] = useState(false);
+  const [hasCustomDesign, setHasCustomDesign] = useState({ feed: false, stories: false });
   const maskR = useRef(null), logoR = useRef(null);
 
   // ── Auth ───────────────────────────────────────────────────
@@ -437,6 +645,20 @@ export default function SocialHub() {
 
   const portal = portals[pi] || portals[0] || {};
   const accent = portal?.color || "#FF6B35";
+
+  // ── Checa se portal tem design customizado salvo ───────────
+  useEffect(() => {
+    if (!portal?.id) return;
+    (async () => {
+      const results = await Promise.all(
+        ["feed","stories"].map(async f => {
+          const els = await loadDesignElements(portal.id, f);
+          return [f, !!(els && els.length > 0)];
+        })
+      );
+      setHasCustomDesign(Object.fromEntries(results));
+    })();
+  }, [portal?.id]);
 
   // ── Update portal locally + save ──────────────────────────
   const up = (k, v) => {
@@ -672,7 +894,19 @@ export default function SocialHub() {
       `}</style>
 
       {showAdmin && profile?.role === "admin" && <AdminPage user={session.user} onClose={() => setShowAdmin(false)} />}
-      {showDesignEditor && <DesignEditor portal={portal} onClose={() => setShowDesignEditor(false)} />}
+      {showDesignEditor && <DesignEditor portal={portal} onClose={async () => {
+        setShowDesignEditor(false);
+        // Reatualiza flag de design customizado após fechar o editor
+        if (portal?.id) {
+          const results = await Promise.all(
+            ["feed","stories"].map(async f => {
+              const els = await loadDesignElements(portal.id, f);
+              return [f, !!(els && els.length > 0)];
+            })
+          );
+          setHasCustomDesign(Object.fromEntries(results));
+        }
+      }} />}
 
       {/* HEADER */}
       <header className="sh-hdr">
@@ -783,7 +1017,7 @@ export default function SocialHub() {
                   {!batch && (
                     <button className="btn btn-primary" style={{alignSelf:"center",flexShrink:0}}
                       onClick={e => { e.stopPropagation(); generate(post); }}>
-                      {ico.art} Gerar
+                      {ico.art} Gerar {hasCustomDesign[fmt] && <span style={{fontSize:10,background:"rgba(255,255,255,0.25)",borderRadius:4,padding:"1px 5px",marginLeft:2}}>✦ custom</span>}
                     </button>
                   )}
                   {batch && (
@@ -879,7 +1113,7 @@ export default function SocialHub() {
         {/* TAB: ARTE */}
         {tab === "art" && (
           <div className="fade-in">
-            <h2 className="sec-t">{ico.art} Arte Gerada</h2>
+            <h2 className="sec-t">{ico.art} Arte Gerada {hasCustomDesign[fmt] && <span style={{fontSize:11,fontWeight:600,background:"color-mix(in srgb, var(--accent) 10%, white)",color:"var(--accent)",border:"1px solid color-mix(in srgb, var(--accent) 20%, white)",borderRadius:6,padding:"2px 8px",marginLeft:4}}>✦ Design customizado</span>}</h2>
             {!img && !genning && (
               <div className="card empty">
                 <div className="empty-icon">{ico.art}</div>
